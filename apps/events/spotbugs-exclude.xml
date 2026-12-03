@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Exclusiones justificadas de SpotBugs/FindSecBugs. Acotadas por clase: un hallazgo nuevo en otra
+     clase sigue fallando la verificación. Ninguna exclusión corresponde a reglas de FindSecBugs (SECURITY). -->
+<FindBugsFilter>
+  <!-- EI_EXPOSE_REP2: dependencias inyectadas por Spring en el constructor (ObjectMapper, MongoDatabase,
+       servicios, ThreadPoolTaskExecutor, MeterRegistry). Son singletons del contenedor compartidos a
+       propósito; copiarlos rompería la inyección de dependencias. -->
+  <Match>
+    <Bug pattern="EI_EXPOSE_REP2"/>
+    <Or>
+      <Class name="org.greenalert.events.adapter.MongoEventStore"/>
+      <Class name="org.greenalert.events.api.EventController"/>
+      <Class name="org.greenalert.events.api.ServiceSecurity"/>
+      <Class name="org.greenalert.events.application.EventService"/>
+    </Or>
+  </Match>
+  <!-- EventController$Batch: record DTO deserializado por Jackson desde el cuerpo HTTP; vive solo durante
+       la petición y se valida con Bean Validation antes de usarse. -->
+  <Match>
+    <Class name="org.greenalert.events.api.EventController$Batch"/>
+    <Or>
+      <Bug pattern="EI_EXPOSE_REP"/>
+      <Bug pattern="EI_EXPOSE_REP2"/>
+    </Or>
+  </Match>
+  <!-- CT_CONSTRUCTOR_THROW: ServiceSecurity valida la configuración de tokens al arrancar y aborta el
+       contexto si es inválida (fail-fast intencional). No se usa finalize() ni se serializa la clase. -->
+  <Match>
+    <Class name="org.greenalert.events.api.ServiceSecurity"/>
+    <Bug pattern="CT_CONSTRUCTOR_THROW"/>
+  </Match>
+</FindBugsFilter>

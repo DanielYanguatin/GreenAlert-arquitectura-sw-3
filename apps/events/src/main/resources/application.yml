@@ -1,0 +1,40 @@
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+  tomcat:
+    threads:
+      max: 32
+    max-http-form-post-size: 256KB
+spring:
+  application:
+    name: greenalert-events
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      accept-float-as-int: false
+    mapper:
+      allow-coercion-of-scalars: false
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,mongo
+events:
+  service-token: ${EVENTS_SERVICE_TOKEN}
+  reconcile-token: ${EVENTS_RECONCILE_TOKEN}
+  mongo-uri: ${EVENTS_MONGO_URI}
+  workers: ${EVENTS_WORKERS:4}
+  queue-capacity: ${EVENTS_QUEUE_CAPACITY:128}
+springdoc:
+  swagger-ui:
+    path: /docs

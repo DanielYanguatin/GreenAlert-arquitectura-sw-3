@@ -1,0 +1,87 @@
+openapi: 3.0.3
+info:
+  title: GreenAlert Asistente IA (API interna)
+  version: 1.0.0
+  description: Microservicio consumido solo por el backend principal. No se expone por Nginx.
+servers:
+  - url: http://assistant:8090
+components:
+  securitySchemes:
+    serviceToken:
+      type: http
+      scheme: bearer
+  schemas:
+    Error:
+      type: object
+      properties:
+        status: { type: string, enum: [error] }
+        message: { type: string }
+    Respuesta:
+      type: object
+      properties:
+        respuesta: { type: string }
+        intent:
+          type: string
+          enum: [reportes, alertas, verificacion, recuperacion, seguimiento, mis_reportes, fallback]
+        fuente: { type: string, enum: [offline, groq, gemini] }
+        sugerencias: { type: array, items: { type: string } }
+        cards: { type: array, items: { type: object } }
+        estadoAmbiental: { type: string, enum: [optimo, alerta] }
+        cache: { type: boolean }
+paths:
+  /health/live:
+    get:
+      summary: Liveness
+      responses:
+        '200': { description: Servicio vivo }
+  /internal/v1/faqs:
+    get:
+      summary: Preguntas frecuentes agrupadas
+      security: [{ serviceToken: [] }]
+      responses:
+        '200':
+          description: Grupos de FAQ
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [success] }
+                  data:
+                    type: object
+                    properties:
+                      grupos: { type: array, items: { type: object } }
+        '401': { description: Token ausente o inválido, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /internal/v1/respuestas:
+    post:
+      summary: Genera la respuesta del asistente con el contexto enviado por el core
+      security: [{ serviceToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mensaje]
+              properties:
+                mensaje: { type: string, minLength: 1, maxLength: 500 }
+                contexto:
+                  type: object
+                  properties:
+                    global: { type: object }
+                    usuario: { type: object, nullable: true }
+                    alertasZona: { type: array, items: { type: object } }
+                cacheKey: { type: string }
+      responses:
+        '200':
+          description: Respuesta generada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [success] }
+                  data: { $ref: '#/components/schemas/Respuesta' }
+        '400': { description: Mensaje o JSON inválido, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Token ausente o inválido, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '413': { description: Cuerpo mayor a 64 KiB, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }

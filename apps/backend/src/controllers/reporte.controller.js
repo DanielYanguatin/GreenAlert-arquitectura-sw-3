@@ -1,0 +1,822 @@
+export { createReporte } from '../bootstrap/reportes-creacion.js';
+import { evidenceStorage } from '../bootstrap/reportes-creacion.js';
+export { getReportes, getMisReportes, getReporteById, getTrendingReportes } from '../bootstrap/reportes-lectura.js';
+import {
+  ESTADO_INICIAL_REPORTE,
+  ESTADOS_REPORTE_LABELS,
+  ESTADOS_REPORTE_PERMITIDOS,
+  NIVELES_SEVERIDAD_PERMITIDOS,
+  ReporteModel,
+  normalizeReporteEstado,
+} from '../models/reporte.model.js';
+import ExcelJS from 'exceljs';
+import fs from 'node:fs/promises';
+import { EvidenciaModel } from '../models/evidencia.model.js';
+import { EntidadModel } from '../models/entidad.model.js';
+import { LikeModel } from '../models/like.model.js';
+import { ReporteEntidadModel } from '../models/reporte-entidad.model.js';
+import { clasificarImagen, sugerirContenidoDesdeImagen } from '../services/clasificacion.service.js';
+import { calcularScoreEvidencias } from '../services/evidencia-score.service.js';
+import { deleteFileByPublicId } from '../services/cloudinary.service.js';
+import { invalidatePrediccionCache } from '../services/prediccion.service.js';
+import { crearAlertaDesdeAsignacionReporte } from '../services/alerta-entidad.service.js';
+import { notificarReporteCriticoAsignado } from '../config/socket.js';
+import { errorResponse, successResponse } from '../utils/response.js';
+import { crearNotificacion } from './notificacion.controller.js';
+import { validateUploadedFilesContent } from '../../middlewares/upload.middleware.js';
+
+
+const normalizeEnumValue = (value) => (
+  typeof value === 'string' ? value.trim().toLowerCase() : ''
+);
+
+const buildAllowedValuesMessage = (field, allowedValues) => (
+  `${field} debe ser uno de: ${allowedValues.join(', ')}.`
+);
+
+const TRANSICIONES_ESTADO_REPORTE = {
+  pendiente: ['en_proceso', 'rechazado'],
+  en_proceso: ['resuelto', 'rechazado'],
+  resuelto: [],
+  rechazado: [],
+};
+const TIPOS_ASIGNACION_PERMITIDOS = ['principal', 'apoyo'];
+const PRIORIDADES_ASIGNACION_PERMITIDAS = ['baja', 'media', 'alta', 'critica'];
+
+const canTransitionReporteEstado = (estadoActual, estadoNuevo) => {
+  if (estadoActual === estadoNuevo) return true;
+  return (TRANSICIONES_ESTADO_REPORTE[estadoActual] ?? []).includes(estadoNuevo);
+};
+
+const buildReporteLink = (reporte) => `/reports/${reporte.uuid ?? reporte.id_reporte}`;
+
+const getEntidadIdFromUser = (user) => Number(user?.id_entidad ?? user?.entidad_id);
+
+const getEntidadActivaIdFromUser = async (user) => {
+  const idEntidad = getEntidadIdFromUser(user);
+  if (!idEntidad) return null;
+
+  const entidad = await EntidadModel.findActiveAllowedByIdOrCodigo({ id_entidad: idEntidad });
+  return entidad?.id_entidad ?? null;
+};
+
+const canManageReporteEvidence = (reporte, user) => {
+  if (!reporte || !user) {
+    return false;
+  }
+
+  return (
+    Number(reporte.id_usuario) === Number(user.sub) ||
+    user.rol === 'moderador' ||
+    user.rol === 'admin'
+  );
+};
+
+const getReporteForEvidenceManagement = async (req, res) => {
+  const id = Number(req.params.id);
+  const reporte = await ReporteModel.findById(id);
+
+  if (!reporte) {
+    errorResponse(res, 'Reporte no encontrado.', 404);
+    return null;
+  }
+
+  if (!canManageReporteEvidence(reporte, req.user)) {
+    errorResponse(res, 'No tienes permiso para gestionar evidencias de este reporte.', 403);
+    return null;
+  }
+
+  return reporte;
+};
+
+const normalizeHasta = (value) => {
+  if (!value) return value;
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value} 23:59:59` : value;
+};
+
+const parseAnalyticsLimit = (value, defaultValue = 12, maxValue = 60) => {
+  const parsed = parseInt(value, 10);
+  if (Number.isNaN(parsed)) return defaultValue;
+  return Math.max(1, Math.min(maxValue, parsed));
+};
+
+const getUploadedFiles = (req) => ([
+  ...(req.file ? [req.file] : []),
+  ...(Array.isArray(req.files) ? req.files : []),
+  ...(Array.isArray(req.files?.file) ? req.files.file : []),
+  ...(Array.isArray(req.files?.files) ? req.files.files : []),
+]);
+
+export const sugerirContenidoReporte = async (req, res, next) => {
+  try {
+    const files = getUploadedFiles(req);
+
+    if (files.length === 0) {
+      return errorResponse(res, 'Debes adjuntar al menos una imagen para generar la sugerencia.', 400);
+    }
+
+    const firstImage = files.find((file) => file.mimetype?.startsWith('image/'));
+    if (!firstImage) {
+      return errorResponse(res, 'La sugerencia solo acepta imagenes.', 400);
+    }
+
+    const contenido = await sugerirContenidoDesdeImagen(firstImage, req.body?.categoria || null);
+
+    return successResponse(
+      res,
+      contenido,
+      'Contenido sugerido correctamente.'
+    );
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const uploadEvidenceToCloudinary = evidenceStorage.upload;
+const cleanupCloudinaryUploads = evidenceStorage.cleanup;
+
+const shouldDeleteFromCloudinary = (evidencia) => (
+  evidencia?.storage_provider === 'cloudinary' &&
+  typeof evidencia.cloudinary_public_id === 'string' &&
+  evidencia.cloudinary_public_id.trim().length > 0
+);
+
+const deleteEvidenceCloudinaryAsset = async (evidencia) => {
+  if (!shouldDeleteFromCloudinary(evidencia)) {
+    return;
+  }
+
+  const resourceType = evidencia.cloudinary_resource_type ||
+    (evidencia.tipo_archivo === 'video' ? 'video' : 'image');
+
+  await deleteFileByPublicId(evidencia.cloudinary_public_id, { resourceType });
+};
+
+export const exportReportes = async (req, res, next) => {
+  try {
+    const {
+      format,
+      tipo_contaminacion,
+      estado,
+      nivel_severidad,
+      municipio,
+      desde,
+      hasta,
+    } = req.query ?? {};
+
+    const reportes = await ReporteModel.findForExport({
+      tipo_contaminacion,
+      estado,
+      nivel_severidad,
+      municipio,
+      desde,
+      hasta: normalizeHasta(hasta),
+    });
+
+    if (String(format).toLowerCase() === 'json') {
+      return successResponse(
+        res,
+        { reportes },
+        'Exportacion de reportes generada correctamente.'
+      );
+    }
+
+    // ── XLSX branded export ──────────────────────────────────────────────────
+    const SEVERITY_FILL = {
+      critico: 'FFFDE8E8',
+      alto:    'FFFFF3E0',
+      medio:   'FFFFFDE7',
+      bajo:    'FFF1F8E9',
+    };
+    const ESTADO_COLOR = {
+      resuelto:    'FF388E3C',
+      en_proceso:  'FFF57C00',
+      en_revision: 'FFF57C00',
+      rechazado:   'FFD32F2F',
+      pendiente:   'FF757575',
+    };
+
+    const formatDate = (raw) => {
+      if (!raw) return '';
+      const d = new Date(raw);
+      if (isNaN(d)) return String(raw);
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'GreenAlert';
+    wb.created = new Date();
+
+    const ws = wb.addWorksheet('Reportes', {
+      views: [{ state: 'frozen', ySplit: 2 }],
+    });
+
+    const COLUMNS = [
+      { header: 'Título',                width: 38 },
+      { header: 'Tipo de contaminación', width: 24 },
+      { header: 'Severidad',             width: 14 },
+      { header: 'Estado',                width: 16 },
+      { header: 'Municipio',             width: 20 },
+      { header: 'Nombre autor',          width: 18 },
+      { header: 'Apellido autor',        width: 18 },
+      { header: 'Fecha creación',        width: 18 },
+    ];
+
+    const totalCols = COLUMNS.length;
+
+    // Row 1 — branding header (merged across all columns)
+    ws.mergeCells(1, 1, 1, totalCols);
+    const brandCell = ws.getCell('A1');
+    brandCell.value = `GreenAlert — Exportación de Reportes  ·  ${formatDate(new Date())}`;
+    brandCell.font      = { bold: true, size: 13, color: { argb: 'FFFFFFFF' } };
+    brandCell.fill      = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2E7D32' } };
+    brandCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.getRow(1).height = 26;
+
+    // Row 2 — column headers
+    const headerRow = ws.getRow(2);
+    COLUMNS.forEach((col, i) => {
+      const cell = headerRow.getCell(i + 1);
+      cell.value     = col.header;
+      cell.font      = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
+      cell.fill      = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF388E3C' } };
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      cell.border    = { bottom: { style: 'thin', color: { argb: 'FF1B5E20' } } };
+      ws.getColumn(i + 1).width = col.width;
+    });
+    headerRow.height = 22;
+
+    ws.autoFilter = { from: { row: 2, column: 1 }, to: { row: 2, column: totalCols } };
+
+    // Data rows
+    reportes.forEach((r) => {
+      const row = ws.addRow([
+        r.titulo,
+        r.tipo_contaminacion,
+        r.nivel_severidad,
+        r.estado,
+        r.municipio,
+        r.autor_nombre,
+        r.autor_apellido,
+        formatDate(r.created_at),
+      ]);
+      row.height = 18;
+
+      const bgArgb = SEVERITY_FILL[String(r.nivel_severidad ?? '').toLowerCase()] ?? 'FFFFFFFF';
+      row.eachCell({ includeEmpty: true }, (cell) => {
+        cell.fill      = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgArgb } };
+        cell.alignment = { vertical: 'middle' };
+      });
+
+      const estadoColor = ESTADO_COLOR[String(r.estado ?? '').toLowerCase()];
+      if (estadoColor) {
+        row.getCell(4).font = { bold: true, color: { argb: estadoColor } };
+      }
+    });
+
+    // Use writeBuffer to avoid stream corruption from compression middleware
+    const buffer = await wb.xlsx.writeBuffer();
+    const dateStr = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="greenalert_reportes_${dateStr}.xlsx"`);
+    res.setHeader('Content-Length', buffer.length);
+    return res.status(200).send(buffer);
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const getStats = async (req, res, next) => {
+  try {
+    const stats = await ReporteModel.getStats();
+    return successResponse(res, { stats });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const getStatsByCategoria = async (req, res, next) => {
+  try {
+    const data = await ReporteModel.getStatsByCategoria();
+    return successResponse(
+      res,
+      { data, total: data.length },
+      'Estadisticas por categoria obtenidas correctamente.'
+    );
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const getStatsTimeline = async (req, res, next) => {
+  try {
+    const bucket = String(req.query.bucket ?? 'week').toLowerCase();
+
+    if (!['week', 'month'].includes(bucket)) {
+      return errorResponse(res, 'El parametro bucket debe ser week o month.', 400);
+    }
+
+    const limit = parseAnalyticsLimit(req.query.limit);
+    const data = await ReporteModel.getStatsTimeline({ bucket, limit });
+
+    return successResponse(
+      res,
+      { data, bucket, limit, total: data.length },
+      'Timeline de reportes obtenido correctamente.'
+    );
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const getHeatmapPoints = async (req, res, next) => {
+  try {
+    const data = await ReporteModel.getHeatmapPoints();
+    return successResponse(
+      res,
+      { data, total: data.length },
+      'Puntos de heatmap obtenidos correctamente.'
+    );
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const getStatsIA = async (req, res, next) => {
+  try {
+    const data = await ReporteModel.getStatsIA({ dias: req.query?.dias });
+    return successResponse(
+      res,
+      { data },
+      'Estadisticas IA obtenidas correctamente.'
+    );
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const getZonasRiesgo = async (req, res, next) => {
+  try {
+    const zonas = await ReporteModel.getZonasRiesgo({
+      dias: req.query?.dias,
+      min_score: req.query?.min_score,
+    });
+
+    return successResponse(
+      res,
+      { zonas, total: zonas.length },
+      'Zonas de riesgo obtenidas correctamente.'
+    );
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const getAlertasPredictivas = async (req, res, next) => {
+  try {
+    const alertas = await ReporteModel.getAlertasPredictivas({
+      nivel_min: req.query?.nivel_min,
+      tipo: req.query?.tipo,
+      limite: req.query?.limite,
+      dias: req.query?.dias,
+      lat: req.query?.lat,
+      lng: req.query?.lng,
+      radio_km: req.query?.radio_km,
+    });
+
+    return successResponse(
+      res,
+      { alertas, total: alertas.length },
+      'Alertas predictivas obtenidas correctamente.'
+    );
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const toggleLikeReporte = async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const idUsuario = req.user?.sub;
+
+    const reporte = await ReporteModel.findById(id);
+    if (!reporte) return errorResponse(res, 'Reporte no encontrado.', 404);
+
+    if (Number(reporte.id_usuario) === Number(idUsuario)) {
+      return errorResponse(res, 'No puedes reaccionar a tu propio reporte.', 400);
+    }
+
+    const result = await LikeModel.toggle(id, idUsuario);
+
+    return successResponse(
+      res,
+      result,
+      result.liked ? 'Like registrado.' : 'Like retirado.'
+    );
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const asignarEntidadReporte = async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const { id_entidad, codigo_entidad, comentario = null } = req.body ?? {};
+    const tipoAsignacion = normalizeEnumValue(req.body?.tipo_asignacion) || 'principal';
+    const prioridad = normalizeEnumValue(req.body?.prioridad) || 'media';
+
+    if (!TIPOS_ASIGNACION_PERMITIDOS.includes(tipoAsignacion)) {
+      return errorResponse(
+        res,
+        buildAllowedValuesMessage('El tipo_asignacion', TIPOS_ASIGNACION_PERMITIDOS),
+        400
+      );
+    }
+
+    if (!PRIORIDADES_ASIGNACION_PERMITIDAS.includes(prioridad)) {
+      return errorResponse(
+        res,
+        buildAllowedValuesMessage('La prioridad', PRIORIDADES_ASIGNACION_PERMITIDAS),
+        400
+      );
+    }
+
+    const reporte = await ReporteModel.findById(id);
+    if (!reporte) return errorResponse(res, 'Reporte no encontrado.', 404);
+
+    const entidad = await EntidadModel.findActiveAllowedByIdOrCodigo({
+      id_entidad: id_entidad ? Number(id_entidad) : null,
+      codigo: codigo_entidad,
+    });
+
+    if (!entidad) {
+      return errorResponse(
+        res,
+        'Entidad invalida, inactiva o fuera del alcance institucional definido.',
+        400
+      );
+    }
+
+    await ReporteEntidadModel.createAssignment({
+      id_reporte: id,
+      id_entidad: entidad.id_entidad,
+      tipo_asignacion: tipoAsignacion,
+      prioridad,
+      estado_atencion: 'pendiente',
+      comentario: typeof comentario === 'string' ? comentario.trim() || null : null,
+    });
+
+    const asignacion = await ReporteEntidadModel.findOneByReporteAndEntidad(
+      id,
+      entidad.id_entidad
+    );
+
+    const assignmentForAlerts = {
+      ...asignacion,
+      id_reporte: id,
+      id_entidad: entidad.id_entidad,
+      tipo_asignacion: asignacion?.tipo_asignacion ?? tipoAsignacion,
+      prioridad: asignacion?.prioridad ?? prioridad,
+      entidad,
+    };
+
+    await crearAlertaDesdeAsignacionReporte({
+      reporte,
+      assignment: assignmentForAlerts,
+    });
+    notificarReporteCriticoAsignado({
+      reporte,
+      assignments: [assignmentForAlerts],
+    });
+
+    if (reporte.id_usuario) {
+      await crearNotificacion({
+        id_usuario: reporte.id_usuario,
+        tipo: 'reporte_asignado_entidad',
+        titulo: 'Reporte asignado a entidad responsable',
+        mensaje: `Tu reporte "${reporte.titulo}" fue asignado a ${entidad.nombre}.`,
+        referencia_tipo: 'reporte',
+        referencia_uuid: reporte.uuid,
+        link: buildReporteLink(reporte),
+      });
+    }
+
+    return successResponse(
+      res,
+      { reporte, entidad, asignacion },
+      'Reporte asignado a entidad correctamente.',
+      201
+    );
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const analizarImagen = async (req, res, next) => {
+  try {
+    if (!req.file) {
+      return errorResponse(res, 'Imagen requerida.', 400);
+    }
+
+    const analysis = await clasificarImagen(req.file);
+    return successResponse(
+      res,
+      analysis,
+      'Imagen analizada correctamente.'
+    );
+  } catch (error) {
+    return next(error);
+  } finally {
+    if (req.file?.path) {
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- ruta temporal generada por multer en el directorio de uploads, no proviene del cliente
+      await fs.unlink(req.file.path).catch(() => {});
+    }
+  }
+};
+
+export const updateReporte = async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const reporte = await ReporteModel.findById(id);
+    if (!reporte) return errorResponse(res, 'Reporte no encontrado.', 404);
+
+    const { rol, sub } = req.user;
+    const isOwner = reporte.id_usuario === sub;
+    const isMod   = rol === 'moderador' || rol === 'admin';
+    const idEntidadActiva = rol === 'entidad'
+      ? await getEntidadActivaIdFromUser(req.user)
+      : null;
+    if (rol === 'entidad' && !idEntidadActiva) {
+      return errorResponse(res, 'Usuario entidad sin entidad asignada.', 403);
+    }
+
+    const asignacionEntidad = idEntidadActiva
+      ? await ReporteEntidadModel.findOneByReporteAndEntidad(id, idEntidadActiva)
+      : null;
+    const isEntidadAsignada = Boolean(asignacionEntidad);
+
+    if (!isOwner && !isMod && !isEntidadAsignada) {
+      return errorResponse(res, 'No tienes permiso para editar este reporte.', 403);
+    }
+
+    // Owners solo pueden editar reportes en estado inicial.
+    if (isOwner && !isMod && reporte.estado !== ESTADO_INICIAL_REPORTE) {
+      return errorResponse(
+        res,
+        'No puedes editar un reporte que ya esta en proceso, resuelto o rechazado.',
+        403
+      );
+    }
+
+    const body = { ...(req.body ?? {}) };
+    if (!Object.prototype.hasOwnProperty.call(body, 'comentario_moderacion')) {
+      if (Object.prototype.hasOwnProperty.call(body, 'observacion')) {
+        body.comentario_moderacion = body.observacion;
+      } else if (Object.prototype.hasOwnProperty.call(body, 'motivo')) {
+        body.comentario_moderacion = body.motivo;
+      } else if (Object.prototype.hasOwnProperty.call(body, 'comentario')) {
+        body.comentario_moderacion = body.comentario;
+      }
+    }
+
+    // Owners edit content only; moderators/admins and assigned entities can update estado.
+    const allowed = isOwner && !isMod
+      ? ['titulo', 'descripcion', 'direccion', 'municipio', 'departamento']
+      : isEntidadAsignada && !isMod
+        ? ['estado', 'comentario_moderacion']
+        : ['estado', 'nivel_severidad', 'titulo', 'descripcion', 'direccion', 'municipio', 'departamento', 'comentario_moderacion'];
+
+    const campos = {};
+    for (const key of allowed) {
+      if (Object.prototype.hasOwnProperty.call(body, key)) {
+        campos[key] = body[key];
+      }
+    }
+
+    if (Object.keys(campos).length === 0) {
+      return errorResponse(res, 'No se enviaron campos válidos para actualizar.', 400);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(campos, 'estado')) {
+      const estado = normalizeReporteEstado(campos.estado);
+
+      if (!ESTADOS_REPORTE_PERMITIDOS.includes(estado)) {
+        return errorResponse(
+          res,
+          buildAllowedValuesMessage('El estado', ESTADOS_REPORTE_LABELS),
+          400
+        );
+      }
+
+      campos.estado = estado;
+
+      const estadoActual = normalizeReporteEstado(reporte.estado);
+      if (!canTransitionReporteEstado(estadoActual, campos.estado)) {
+        return errorResponse(
+          res,
+          `Transicion de estado no permitida: ${estadoActual} -> ${campos.estado}.`,
+          400
+        );
+      }
+    }
+
+    if (Object.prototype.hasOwnProperty.call(campos, 'nivel_severidad')) {
+      const nivelSeveridad = normalizeEnumValue(campos.nivel_severidad);
+
+      if (!NIVELES_SEVERIDAD_PERMITIDOS.includes(nivelSeveridad)) {
+        return errorResponse(
+          res,
+          buildAllowedValuesMessage('El nivel de severidad', NIVELES_SEVERIDAD_PERMITIDOS),
+          400
+        );
+      }
+
+      campos.nivel_severidad = nivelSeveridad;
+    }
+
+    // La estructura actual permite guardar observacion en comentario_moderacion.
+    if ((isMod || isEntidadAsignada) && ['resuelto', 'rechazado'].includes(campos.estado)) {
+      const comentario = campos.comentario_moderacion?.trim();
+      if (!comentario) {
+        return errorResponse(
+          res,
+          'El comentario es obligatorio al resolver o rechazar un reporte.',
+          400
+        );
+      }
+      campos.comentario_moderacion = comentario;
+    }
+
+    await ReporteModel.update(id, campos);
+    if (
+      Object.prototype.hasOwnProperty.call(campos, 'estado') ||
+      Object.prototype.hasOwnProperty.call(campos, 'nivel_severidad')
+    ) {
+      invalidatePrediccionCache();
+    }
+    const updated = await ReporteModel.findById(id);
+
+    if (isMod && reporte.id_usuario && Number(reporte.id_usuario) !== Number(sub)) {
+      const cambioEstado = (
+        Object.prototype.hasOwnProperty.call(campos, 'estado') &&
+        campos.estado !== reporte.estado
+      );
+      const nuevoComentario = (
+        Object.prototype.hasOwnProperty.call(campos, 'comentario_moderacion') &&
+        String(campos.comentario_moderacion ?? '').trim().length > 0 &&
+        campos.comentario_moderacion !== reporte.comentario_moderacion
+      );
+
+      if (cambioEstado) {
+        await crearNotificacion({
+          id_usuario: reporte.id_usuario,
+          tipo: 'reporte_estado',
+          titulo: `Tu reporte cambio a "${campos.estado}"`,
+          mensaje: `El reporte "${reporte.titulo}" ahora esta en estado: ${campos.estado}.`,
+          referencia_tipo: 'reporte',
+          referencia_uuid: reporte.uuid,
+          link: buildReporteLink(reporte),
+        });
+      }
+
+      if (nuevoComentario) {
+        await crearNotificacion({
+          id_usuario: reporte.id_usuario,
+          tipo: 'reporte_comentario',
+          titulo: 'Comentario de moderacion en tu reporte',
+          mensaje: String(campos.comentario_moderacion).slice(0, 240),
+          referencia_tipo: 'reporte',
+          referencia_uuid: reporte.uuid,
+          link: buildReporteLink(reporte),
+        });
+      }
+    }
+
+    return successResponse(res, { reporte: updated }, 'Reporte actualizado.');
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const deleteReporte = async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const reporte = await ReporteModel.findById(id);
+    if (!reporte) return errorResponse(res, 'Reporte no encontrado.', 404);
+
+    const { rol, sub } = req.user;
+    const isOwner = reporte.id_usuario === sub;
+    const isMod   = rol === 'moderador' || rol === 'admin';
+
+    if (!isOwner && !isMod) {
+      return errorResponse(res, 'No tienes permiso para eliminar este reporte.', 403);
+    }
+
+    // Owners solo pueden eliminar reportes en estado inicial.
+    if (isOwner && !isMod && reporte.estado !== ESTADO_INICIAL_REPORTE) {
+      return errorResponse(
+        res,
+        'No puedes eliminar un reporte que ya esta en proceso, resuelto o rechazado.',
+        403
+      );
+    }
+
+    await ReporteModel.remove(id);
+    invalidatePrediccionCache();
+    return successResponse(res, null, 'Reporte eliminado.');
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const listEvidenciasReporte = async (req, res, next) => {
+  try {
+    const reporte = await getReporteForEvidenceManagement(req, res);
+    if (!reporte) return null;
+
+    const evidencias = await EvidenciaModel.findByReporte(reporte.id_reporte);
+
+    return successResponse(
+      res,
+      { evidencias, total: evidencias.length },
+      'Evidencias obtenidas correctamente.'
+    );
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const addEvidenciaReporte = async (req, res, next) => {
+  try {
+    const reporte = await getReporteForEvidenceManagement(req, res);
+    if (!reporte) return null;
+
+    if (!req.file) {
+      return errorResponse(res, 'Archivo de evidencia requerido.', 400);
+    }
+
+    const contentError = validateUploadedFilesContent([req.file]);
+    if (contentError) {
+      return errorResponse(res, contentError, 400);
+    }
+
+    const scoreEvidencia = await calcularScoreEvidencias([req.file], reporte.nivel_severidad);
+    const { uploadResult, evidencia: evidenciaPayload } = await uploadEvidenceToCloudinary(req.file, {
+      idReporte: reporte.id_reporte,
+      idUsuario: req.user.sub,
+      hashSha256: scoreEvidencia.evidencias[0]?.hash_sha256 ?? null,
+      orden: 0,
+    });
+
+    let idEvidencia;
+    try {
+      idEvidencia = await EvidenciaModel.create(evidenciaPayload);
+    } catch (error) {
+      await cleanupCloudinaryUploads([uploadResult]);
+      throw error;
+    }
+
+    const evidencia = await EvidenciaModel.findById(idEvidencia);
+
+    return successResponse(
+      res,
+      { evidencia },
+      'Evidencia agregada correctamente.',
+      201
+    );
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const deleteEvidenciaReporte = async (req, res, next) => {
+  try {
+    const reporte = await getReporteForEvidenceManagement(req, res);
+    if (!reporte) return null;
+
+    const evidenciaId = Number(req.params.evidenciaId);
+    const evidencia = await EvidenciaModel.findById(evidenciaId);
+
+    if (!evidencia || Number(evidencia.id_reporte) !== Number(reporte.id_reporte)) {
+      return errorResponse(res, 'Evidencia no encontrada.', 404);
+    }
+
+    try {
+      await deleteEvidenceCloudinaryAsset(evidencia);
+    } catch (error) {
+      console.error('[cloudinary] no se pudo eliminar evidencia:', error.message);
+      return errorResponse(
+        res,
+        'No se pudo eliminar el archivo asociado en Cloudinary. Intenta nuevamente.',
+        502
+      );
+    }
+
+    await EvidenciaModel.remove(evidenciaId);
+
+    return successResponse(res, null, 'Evidencia eliminada correctamente.');
+  } catch (error) {
+    return next(error);
+  }
+};

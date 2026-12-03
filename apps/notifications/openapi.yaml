@@ -1,0 +1,118 @@
+openapi: 3.0.3
+info:
+  title: GreenAlert Notificaciones (API interna)
+  version: 1.0.0
+  description: Microservicio consumido solo por el backend principal. No se expone por Nginx.
+servers:
+  - url: http://notifications:8091
+components:
+  securitySchemes:
+    serviceToken:
+      type: http
+      scheme: bearer
+  schemas:
+    Error:
+      type: object
+      properties:
+        status: { type: string, enum: [error] }
+        message: { type: string }
+  responses:
+    Unauthorized:
+      description: Token ausente o inválido
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    BadRequest:
+      description: Cuerpo inválido
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    TooLarge:
+      description: Cuerpo mayor a 512 KiB
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+paths:
+  /health/live:
+    get:
+      summary: Liveness y canales habilitados
+      responses:
+        '200':
+          description: Servicio vivo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [success] }
+                  data:
+                    type: object
+                    properties:
+                      estado: { type: string }
+                      correo: { type: boolean }
+                      push: { type: boolean }
+  /internal/v1/correos:
+    post:
+      summary: Entrega un correo
+      security: [{ serviceToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to, subject, html]
+              properties:
+                to: { type: string, format: email, maxLength: 254 }
+                subject: { type: string, minLength: 1, maxLength: 200 }
+                html: { type: string, minLength: 1, description: Máximo 256 KiB }
+      responses:
+        '200':
+          description: Resultado de la entrega (entregado=false si SMTP falló o no está configurado)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [success] }
+                  data:
+                    type: object
+                    properties:
+                      entregado: { type: boolean }
+                      messageId: { type: string, nullable: true }
+                      motivo: { type: string, enum: [fallo_entrega, correo_no_configurado] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+  /internal/v1/push:
+    post:
+      summary: Entrega una notificación push a los tokens indicados
+      security: [{ serviceToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tokens, titulo, mensaje]
+              properties:
+                tokens:
+                  type: array
+                  maxItems: 500
+                  items: { type: string, maxLength: 4096, pattern: '^\S+$' }
+                titulo: { type: string }
+                mensaje: { type: string }
+                data: { type: object, additionalProperties: true }
+      responses:
+        '200':
+          description: Resultado del envío
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [success] }
+                  data:
+                    type: object
+                    properties:
+                      sent: { type: integer }
+                      failed: { type: integer }
+                      skipped: { type: boolean }
+                      invalidTokens: { type: array, items: { type: string } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/TooLarge' }

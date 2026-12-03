@@ -1,0 +1,24 @@
+# Análisis estático del servicio Analytics (FastAPI). Equivalente Python de ESLint + eslint-plugin-security.
+#   S  = flake8-bandit: vulnerabilidades (eval/exec, subprocess con shell, pickle, SQL/NoSQL dinámico,
+#        aleatoriedad no criptográfica para secretos, binds 0.0.0.0, timeouts ausentes en HTTP, etc.)
+#   E/F = errores de sintaxis, nombres indefinidos, imports sin uso
+#   B  = bugbear: defaults mutables, excepciones silenciadas y otros errores probables
+target-version = "py312"
+line-length = 120
+extend-exclude = ["evidence", ".venv"]
+
+[lint]
+select = ["E", "F", "B", "S"]
+# E501: la longitud de línea no es un defecto de seguridad ni de corrección.
+ignore = ["E501"]
+
+[lint.flake8-bugbear]
+# Inyección de dependencias de FastAPI: Depends/Query/Header en defaults es el patrón oficial.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Header"]
+
+[lint.per-file-ignores]
+# Pruebas: assert es el mecanismo de pytest (S101), credenciales sintéticas (S105/S106) y el arranque
+# de uvicorn como subproceso con argumentos fijos (S603).
+"tests/**" = ["S101", "S105", "S106", "S311", "S603"]
+# Scripts de laboratorio (benchmark/sondas): aserciones de verificación y aleatoriedad no criptográfica.
+"scripts/**" = ["S101", "S311"]

@@ -1,0 +1,2 @@
+# Herramientas de análisis estático (no forman parte de la imagen de producción).
+ruff==0.17.6

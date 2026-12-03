@@ -1,0 +1,65 @@
+name: GreenAlert validation
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/backend/package-lock.json
+            apps/frontend/package-lock.json
+            apps/notifications/package-lock.json
+      - run: npm run install:apps
+      - run: npm run lint
+      - run: npm run build
+      - run: npm test
+      - run: npm run test:smoke
+      - run: npm run setup
+      - run: npm run infra:config
+  # Análisis estático de seguridad de los servicios Python y Java (equivalentes de eslint-plugin-security).
+  lint-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r apps/analytics/requirements-dev.txt
+      - run: python -m ruff check apps/analytics
+  lint-java:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - run: mvn -B -ntp -f apps/events/pom.xml compile spotbugs:check
+      - run: mvn -B -ntp -f apps/events/pom.xml test
+  mysql-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            apps/backend/package-lock.json
+            apps/frontend/package-lock.json
+            apps/notifications/package-lock.json
+      - run: npm run install:apps
+      - run: npm run setup
+      - run: npm run test:mysql:docker
+      - run: npm run test:reportes:lectura
+      - run: npm run test:reportes:creacion
+      - run: npm run test:seguridad
+      - run: npm run test:stack
