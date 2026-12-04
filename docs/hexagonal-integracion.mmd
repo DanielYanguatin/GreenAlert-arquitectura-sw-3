@@ -1,12 +1,14 @@
 flowchart TB
   HTTP[Adaptadores HTTP Express] --> Casos[Casos de uso]
   Casos --> Dominio[Dominio y reglas puras]
-  Casos --> Puertos[Puertos reader cache writer servicios internos]
+  Casos --> Puertos[Puertos reader cache writer storage servicios internos]
   MySQL[Adaptadores MySQL] -. implementan .-> Puertos
-  Redis[Adaptador Redis] -. implementa .-> Puertos
-  Servicios[Adaptadores HTTP FastAPI y Spring] -. implementan .-> Puertos
+  Cache[Caché en memoria validada por revisión de MySQL; Redis opcional con REDIS_URL] -. implementa .-> Puertos
+  Storage[Almacenamiento de evidencias: Cloudinary o disco local con EVIDENCE_STORAGE=local] -. implementa .-> Puertos
+  Servicios[Clientes HTTP de Analytics, Events, Assistant y Notifications] -. implementan .-> Puertos
   Bootstrap[Composition roots en src/bootstrap] --> HTTP
   Bootstrap --> Casos
   Bootstrap --> MySQL
-  Bootstrap --> Redis
+  Bootstrap --> Cache
+  Bootstrap --> Storage
   Bootstrap --> Servicios

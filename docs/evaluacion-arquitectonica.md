@@ -356,6 +356,10 @@ Clasificación según el cuadrante de Fowler: **deliberada/prudente** (se acept�
 | TD7 | Sin observabilidad distribuida | Deliberada (alcance académico) | Diagnóstico lento en fallos entre servicios (R7) | Medio | Media |
 | TD8 | Reconciliación de indicadores manual | Deliberada/prudente | Riesgo R3 | Bajo-medio | Media |
 | TD9 | Taxonomía de categorías con códigos antiguos y nuevos coexistiendo (migración 019) | Deliberada/prudente | Reglas duplicadas al clasificar | Medio | Baja |
+| TD10 | Archivos demasiado grandes: `auth.controller.js` (1553 líneas), `FormularioReporte.jsx` (1473), `Dashboard.jsx` (1355), `Reports.jsx` (1016), `Profile.jsx` (1000), `reporte.controller.js` (822) | Accidental (heredada) | Cada cambio exige leer cientos de líneas; conflictos de fusión frecuentes; difícil de probar por partes | Medio: dividir por responsabilidad con pruebas previas (ver 8.4) | Media |
+| TD11 | Cobertura baja del frontend: 8 archivos de prueba para 58 componentes y páginas | Accidental | Regresiones visuales y de flujo que solo se detectan a mano | Medio: priorizar formulario de reporte, autenticación y dashboard | Media |
+| TD12 | Foto de perfil solo admite Cloudinary; las evidencias ya admiten disco local (`EVIDENCE_STORAGE=local`) | Deliberada/prudente | Sin credenciales de Cloudinary, el cambio de foto de perfil falla en local | Bajo: reutilizar el adaptador local | Baja |
+| TD13 | Con almacenamiento local, eliminar una evidencia borra el registro pero deja el archivo en disco | Deliberada/prudente | Archivos huérfanos en `uploads/evidencias` (solo desarrollo y demo) | Bajo | Baja |
 
 **Deuda pagada en esta fase** (evidencia en el código):
 
@@ -411,6 +415,7 @@ Y **no** se refactoriza cuando no hay pruebas que fijen el comportamiento actual
 | Chatbot → microservicio Assistant | Aislar proveedores LLM y escalar aparte | Strangler Fig + fallback | 11 pruebas del servicio + 4 del core; contenedor verificado |
 | 5 motores → 2 (MySQL y MongoDB) | Coste operativo y arranque lento desproporcionados para el volumen real | Adaptadores sustituidos tras los puertos `EventStore` e `IndicatorStore`; API HTTP de Events sin cambios | Suite real de Events y validador global (ver [verificación](verificacion-final.md)) |
 | Entrega de correo y push → microservicio Notifications | Aislar SMTP/FCM y declarar `firebase-admin` | Strangler Fig + fallback sin duplicados | 11 pruebas del servicio + 6 del core; contenedor verificado |
+| Evidencias en disco local como alternativa a Cloudinary | Crear reportes con fotos sin credenciales de un proveedor externo | Nuevo adaptador del mismo puerto de almacenamiento, elegido en el *composition root* con `EVIDENCE_STORAGE=local`; el caso de uso no cambia | 3 pruebas del adaptador; los 38 contratos de creación siguen usando Cloudinary simulado |
 
 ### 8.4 Próximas refactorizaciones propuestas
 
@@ -420,6 +425,7 @@ Y **no** se refactoriza cuando no hay pruebas que fijen el comportamiento actual
 | 2 | Llevar el estado en memoria del core a un almacén compartido | TD4, R1 | Pruebas con dos réplicas del core |
 | 3 | Moderación → módulo hexagonal y, después, servicio | TD1 (parte), SAAM E8 | Capturar contratos de moderación antes de tocarla |
 | 4 | Programar la reconciliación de indicadores y propagar `correlationId` | TD7, TD8, R3, R7 | — |
+| 5 | Dividir `auth.controller.js` por flujo (registro, sesión, recuperación, OAuth/OIDC, perfil) y `FormularioReporte.jsx` en pasos y hooks | TD10 | Pruebas de los flujos de autenticación y del formulario antes de mover código (TD11) |
 
 ---
 

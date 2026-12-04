@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" font-family="Segoe UI, Calibri, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5B6B7A"/></marker>
+    <marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#E08A00"/></marker>
+  </defs>
+  <rect width="1600" height="1000" fill="#FFFFFF"/>
+
+  <!-- Título -->
+  <text x="60" y="58" font-size="34" font-weight="700" fill="#1B6690">Arquitectura de GreenAlert 3.0</text>
+  <text x="60" y="92" font-size="18" fill="#5B6B7A">5 microservicios · 2 motores de datos · el core es la única puerta (BFF) para web y móvil</text>
+
+  <!-- Clientes -->
+  <rect x="380" y="120" width="330" height="80" rx="12" fill="#EAF2F7"/>
+  <text x="545" y="153" font-size="20" font-weight="700" fill="#1B6690" text-anchor="middle">Web · React 18 + Vite</text>
+  <text x="545" y="180" font-size="15" fill="#1F2A37" text-anchor="middle">HTTPS :8443 · cookies HttpOnly + CSRF</text>
+  <rect x="890" y="120" width="330" height="80" rx="12" fill="#EAF2F7"/>
+  <text x="1055" y="153" font-size="20" font-weight="700" fill="#1B6690" text-anchor="middle">App móvil (APK)</text>
+  <text x="1055" y="180" font-size="15" fill="#1F2A37" text-anchor="middle">HTTP :8080 en LAN · token Bearer</text>
+  <line x1="545" y1="200" x2="545" y2="244" stroke="#5B6B7A" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="1055" y1="200" x2="1055" y2="244" stroke="#5B6B7A" stroke-width="2" marker-end="url(#a)"/>
+
+  <!-- Nginx -->
+  <rect x="380" y="246" width="840" height="62" rx="12" fill="#D6E6F0"/>
+  <text x="800" y="275" font-size="19" font-weight="700" fill="#1F2A37" text-anchor="middle">Nginx (contenedor web)</text>
+  <text x="800" y="298" font-size="15" fill="#1F2A37" text-anchor="middle">TLS · sirve la SPA · proxy /api → core · único contenedor con puertos publicados</text>
+  <line x1="800" y1="308" x2="800" y2="344" stroke="#5B6B7A" stroke-width="2" marker-end="url(#a)"/>
+
+  <!-- Core -->
+  <rect x="380" y="346" width="840" height="190" rx="14" fill="#1B6690"/>
+  <text x="800" y="381" font-size="24" font-weight="700" fill="#FFFFFF" text-anchor="middle">Core (BFF) · Node 24 + Express</text>
+  <g font-size="15" fill="#1F2A37" text-anchor="middle">
+    <rect x="405" y="400" width="255" height="54" rx="8" fill="#FFFFFF"/><text x="532" y="422">Identidad y sesiones</text><text x="532" y="443" font-size="13" fill="#5B6B7A">JWT · MFA admin · OIDC</text>
+    <rect x="672" y="400" width="255" height="54" rx="8" fill="#FFFFFF"/><text x="800" y="422">Reportes (hexagonal)</text><text x="800" y="443" font-size="13" fill="#5B6B7A">crear · leer · zonas de riesgo</text>
+    <rect x="940" y="400" width="255" height="54" rx="8" fill="#FFFFFF"/><text x="1067" y="422">Moderación y entidades</text><text x="1067" y="443" font-size="13" fill="#5B6B7A">asignación · alertas · admin</text>
+    <rect x="405" y="466" width="390" height="54" rx="8" fill="#FFFFFF"/><text x="600" y="488">Outbox transaccional + worker</text><text x="600" y="509" font-size="13" fill="#5B6B7A">el reporte y su evento se guardan juntos</text>
+    <rect x="805" y="466" width="390" height="54" rx="8" fill="#FFFFFF"/><text x="1000" y="488">Fallback local (Strangler Fig)</text><text x="1000" y="509" font-size="13" fill="#5B6B7A">chatbot y notificaciones si el servicio cae</text>
+  </g>
+
+  <!-- MySQL -->
+  <g>
+    <path d="M60,392 v110 a130,22 0 0 0 260,0 v-110" fill="#D6E6F0" stroke="#1B6690" stroke-width="1.5"/>
+    <ellipse cx="190" cy="392" rx="130" ry="22" fill="#EAF2F7" stroke="#1B6690" stroke-width="1.5"/>
+    <text x="190" y="447" font-size="21" font-weight="700" fill="#1F2A37" text-anchor="middle">MySQL 8.4</text>
+    <text x="190" y="472" font-size="14" fill="#1F2A37" text-anchor="middle">usuarios, reportes, auditoría,</text>
+    <text x="190" y="492" font-size="14" fill="#1F2A37" text-anchor="middle">outbox y revisión de caché</text>
+  </g>
+  <line x1="380" y1="441" x2="324" y2="441" stroke="#5B6B7A" stroke-width="2" marker-end="url(#a)"/>
+
+  <!-- Proveedores externos del core -->
+  <rect x="1270" y="370" width="290" height="140" rx="12" fill="none" stroke="#9FB3C2" stroke-width="2" stroke-dasharray="8 6"/>
+  <text x="1415" y="402" font-size="17" font-weight="700" fill="#1F2A37" text-anchor="middle">Proveedores externos</text>
+  <text x="1415" y="430" font-size="14" fill="#1F2A37" text-anchor="middle">Google · Facebook · Microsoft</text>
+  <text x="1415" y="452" font-size="14" fill="#1F2A37" text-anchor="middle">(inicio de sesión)</text>
+  <text x="1415" y="480" font-size="14" fill="#1F2A37" text-anchor="middle">Cloudinary · Hugging Face</text>
+  <line x1="1220" y1="441" x2="1266" y2="441" stroke="#5B6B7A" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#a)"/>
+
+  <!-- Flechas core → servicios -->
+  <line x1="470" y1="536" x2="275" y2="604" stroke="#5B6B7A" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="680" y1="536" x2="615" y2="604" stroke="#E08A00" stroke-width="2.5" stroke-dasharray="9 6" marker-end="url(#o)"/>
+  <text x="662" y="580" font-size="14" font-weight="700" fill="#E08A00">eventos vía outbox</text>
+  <line x1="920" y1="536" x2="985" y2="604" stroke="#5B6B7A" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="1130" y1="536" x2="1325" y2="604" stroke="#5B6B7A" stroke-width="2" marker-end="url(#a)"/>
+
+  <!-- Microservicios internos -->
+  <g text-anchor="middle">
+    <rect x="120" y="606" width="310" height="110" rx="12" fill="#EAF2F7" stroke="#1B6690" stroke-width="1.5"/>
+    <text x="275" y="642" font-size="21" font-weight="700" fill="#1B6690">Analytics</text>
+    <text x="275" y="667" font-size="15" fill="#1F2A37">Python · FastAPI</text>
+    <text x="275" y="692" font-size="14" fill="#5B6B7A">zonas de riesgo, pool de procesos</text>
+
+    <rect x="460" y="606" width="310" height="110" rx="12" fill="#EAF2F7" stroke="#1B6690" stroke-width="1.5"/>
+    <text x="615" y="642" font-size="21" font-weight="700" fill="#1B6690">Events</text>
+    <text x="615" y="667" font-size="15" fill="#1F2A37">Java 17 · Spring Boot</text>
+    <text x="615" y="692" font-size="14" fill="#5B6B7A">historial e indicadores</text>
+
+    <rect x="830" y="606" width="310" height="110" rx="12" fill="#EAF2F7" stroke="#1B6690" stroke-width="1.5"/>
+    <text x="985" y="642" font-size="21" font-weight="700" fill="#1B6690">Assistant</text>
+    <text x="985" y="667" font-size="15" fill="#1F2A37">Node · chatbot IA</text>
+    <text x="985" y="692" font-size="14" fill="#5B6B7A">sin base propia</text>
+
+    <rect x="1170" y="606" width="310" height="110" rx="12" fill="#EAF2F7" stroke="#1B6690" stroke-width="1.5"/>
+    <text x="1325" y="642" font-size="21" font-weight="700" fill="#1B6690">Notifications</text>
+    <text x="1325" y="667" font-size="15" fill="#1F2A37">Node · correo y push</text>
+    <text x="1325" y="692" font-size="14" fill="#5B6B7A">sin base propia</text>
+  </g>
+
+  <!-- MongoDB -->
+  <g text-anchor="middle">
+    <path d="M120,800 v95 a325,22 0 0 0 650,0 v-95" fill="#D6E6F0" stroke="#1B6690" stroke-width="1.5"/>
+    <ellipse cx="445" cy="800" rx="325" ry="22" fill="#EAF2F7" stroke="#1B6690" stroke-width="1.5"/>
+    <text x="445" y="850" font-size="21" font-weight="700" fill="#1F2A37">MongoDB 8</text>
+    <text x="275" y="882" font-size="14" fill="#1F2A37">greenalert_analytics</text>
+    <text x="615" y="882" font-size="14" fill="#1F2A37">greenalert_events</text>
+    <text x="445" y="908" font-size="13" fill="#5B6B7A">una base y un usuario por servicio</text>
+  </g>
+  <line x1="275" y1="716" x2="275" y2="860" stroke="#5B6B7A" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="615" y1="716" x2="615" y2="860" stroke="#5B6B7A" stroke-width="2" marker-end="url(#a)"/>
+
+  <!-- Proveedores de Assistant y Notifications -->
+  <g text-anchor="middle">
+    <rect x="830" y="790" width="310" height="80" rx="12" fill="none" stroke="#9FB3C2" stroke-width="2" stroke-dasharray="8 6"/>
+    <text x="985" y="824" font-size="16" font-weight="700" fill="#1F2A37">IA externa</text>
+    <text x="985" y="850" font-size="14" fill="#1F2A37">Groq · Gemini</text>
+    <rect x="1170" y="790" width="310" height="80" rx="12" fill="none" stroke="#9FB3C2" stroke-width="2" stroke-dasharray="8 6"/>
+    <text x="1325" y="824" font-size="16" font-weight="700" fill="#1F2A37">Entrega externa</text>
+    <text x="1325" y="850" font-size="14" fill="#1F2A37">SMTP · Firebase Cloud Messaging</text>
+  </g>
+  <line x1="985" y1="716" x2="985" y2="786" stroke="#5B6B7A" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#a)"/>
+  <line x1="1325" y1="716" x2="1325" y2="786" stroke="#5B6B7A" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#a)"/>
+
+  <!-- Leyenda -->
+  <g font-size="14" fill="#1F2A37">
+    <line x1="840" y1="945" x2="890" y2="945" stroke="#5B6B7A" stroke-width="2" marker-end="url(#a)"/>
+    <text x="900" y="950">HTTP interno con token de servicio</text>
+    <line x1="1150" y1="945" x2="1200" y2="945" stroke="#E08A00" stroke-width="2.5" stroke-dasharray="9 6" marker-end="url(#o)"/>
+    <text x="1210" y="950">asíncrono (outbox)</text>
+    <line x1="1360" y1="945" x2="1410" y2="945" stroke="#5B6B7A" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#a)"/>
+    <text x="1420" y="950">proveedor externo</text>
+  </g>
+  <text x="60" y="950" font-size="14" fill="#5B6B7A">Todo corre en Docker Compose, en una red interna; datos y aplicaciones son proyectos separados.</text>
+</svg>

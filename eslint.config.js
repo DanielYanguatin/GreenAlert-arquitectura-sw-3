@@ -19,7 +19,7 @@ export default [
       'apps/mobile/**',
       'apps/analytics/**',
       'apps/events/**',
-      // Copia histórica del cliente; no es código activo (ver docs/auditoria-cumplimiento-oficial.md).
+      // Copia histórica del cliente; no es código activo (ver docs/historico/auditoria-cumplimiento-oficial.md).
       'apps/backend/Frontend/**',
       'docs/**',
     ],

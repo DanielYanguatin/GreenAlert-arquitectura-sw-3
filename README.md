@@ -1,156 +1,154 @@
-# GreenAlert
+# GreenAlert 3.0
 
-GreenAlert integra la web **React**, la API principal **Express/MySQL**, cálculo ambiental **FastAPI/MongoDB**, eventos **Spring/MongoDB** y un cliente **React Native Android**. Se preservan las pantallas y contratos existentes. Los módulos hexagonales cubren zonas, lectura y creación de reportes, identidad e integración; otros flujos permanecen por capas.
+Plataforma de reportes ambientales para el departamento del Putumayo. La ciudadanía reporta riesgos (deslizamientos, contaminación, incendios, tala); moderadores y entidades (Bomberos, Corpoamazonia, Alcaldía) los atienden; el sistema calcula zonas de riesgo e indicadores.
 
-## Ejecutar la integración final
+Proyecto de la materia **Arquitectura de Software**. La evaluación arquitectónica (ATAM, SAAM, árbol de utilidad, riesgos, deuda técnica y refactoring) está en **[docs/evaluacion-arquitectonica.md](docs/evaluacion-arquitectonica.md)**; el índice de toda la documentación, en **[docs/README.md](docs/README.md)**.
 
-```powershell
-npm.cmd run install:apps
-npm.cmd run setup:integracion
-npm.cmd run infra:final:config
-npm.cmd run infra:final:up
-npm.cmd run infra:final:demo   # opcional: datos ficticios en una base vacía
-# Abrir https://localhost:8443 (certificado autofirmado)
-```
+## Arquitectura
 
-Requiere Docker/Compose con contenedores Linux. El script crea la red externa; cada proyecto tiene sus volúmenes. Para detener conservando datos: `npm.cmd run infra:final:down`. No ejecutar el esquema completo sobre una base existente.
+Cinco microservicios independientes, dos motores de datos y dos clientes. El core es la única puerta de entrada (BFF) para web y móvil.
 
-Manual, migraciones, MFA administrativa y límites: [integración final](docs/integracion-final.md). Resultados y pendientes: [verificación final](docs/verificacion-final.md), [trazabilidad](docs/trazabilidad-integracion.md). Informe: [editable HTML](docs/entrega/informe-greenalert.html) y [PDF](docs/entrega/informe-greenalert.pdf).
+| Servicio | Carpeta | Tecnología | Datos | Puerto local |
+|---|---|---|---|---|
+| Core (BFF) | `apps/backend` | Node 24, Express 4 | MySQL | 3000 |
+| Analytics | `apps/analytics` | Python 3.12, FastAPI | MongoDB `greenalert_analytics` | 8000 |
+| Events | `apps/events` | Java 17, Spring Boot 3.5 | MongoDB `greenalert_events` | 8085 |
+| Assistant (chatbot) | `apps/assistant` | Node | — | 8092 |
+| Notifications (correo y push) | `apps/notifications` | Node | — | 8091 |
+| Web | `apps/frontend` | React 18, Vite 5, Tailwind | — | 5173 |
+| Móvil | `apps/mobile` | React Native, Expo | — | — |
 
-El stack final exige TOTP al rol admin; su enrolamiento es local por operador. Los indicadores se actualizan mediante reconciliación diaria explícita. Jerarquía administrativa completa, segundo OIDC, HTTPS/cookies y aceptación física móvil conservan su estado pendiente en la documentación. El ML experimental heredado es opcional.
-
-```text
-GreenAlert/                 # carpeta de trabajo actual: GreenAlert3.0
-├── apps/
-│   ├── backend/            # API, modelos SQL, servicios, migraciones y pruebas originales
-│   ├── frontend/           # SPA conservada y panel de análisis integrado
-│   ├── analytics/          # FastAPI y ejecuciones MongoDB
-│   ├── events/             # Spring, historial e indicadores en MongoDB
-│   ├── assistant/          # Microservicio Asistente IA (chatbot), extraído con Strangler Fig
-│   ├── notifications/      # Microservicio de Notificaciones (correo SMTP y push FCM), Strangler Fig
-│   └── mobile/             # React Native y compilación Android local
-├── docs/                   # auditoría, contratos, decisiones y migración
-├── infra/                  # guía de infraestructura
-├── scripts/                # ejecución, configuración e inventarios compartidos
-├── .github/workflows/ci.yml # validación; no publica ni despliega
-├── compose.datos.yml        # dos motores: MySQL y MongoDB
-├── compose.apps.yml         # tres APIs y SPA/Nginx
-└── docker-compose.yml       # stack anterior MySQL/API/SPA, conservado
-```
-
-No se creó `packages/` porque todavía no existe código compartido estable que justifique un paquete. Los lockfiles e instalaciones siguen separados para conservar las resoluciones del frontend y evitar cambios de hoisting.
+El core habla con los demás servicios por HTTP interno con token. Los hechos de negocio salen por una *outbox* en MySQL hacia Events. Consulta de zonas, lectura y creación de reportes son módulos hexagonales; el resto del core sigue por capas. Diagrama y justificación: [sección 1 de la evaluación](docs/evaluacion-arquitectonica.md#1-arquitectura-evaluada).
 
 ## Requisitos
 
-- Node.js 24 como versión de referencia (`.nvmrc`); los comandos locales se verificaron con Node 26.13.0 y npm 11.20.0.
-- MySQL compatible con el esquema existente; el Compose utiliza MySQL **8.4.11** para una base **nueva y aislada**. También se verificó MySQL nativo **8.0.46**.
-- Docker Engine y Compose, si se usa la infraestructura local. Tener la CLI instalada no significa que el motor esté disponible.
+- Node.js 24 (`.nvmrc`), Python 3.12, Java 17 o superior y Maven.
+- MySQL 8 en `localhost:3306` y MongoDB en `localhost:27017`, **o** Docker Desktop para levantarlos en contenedores.
+- En PowerShell, usar `npm.cmd` en lugar de `npm` si la política de ejecución bloquea `npm.ps1`.
 
-## Preparar y ejecutar en desarrollo
+## Ejecutar sin Docker
 
-Desde la raíz:
+### Primera vez
 
-```sh
+```powershell
+npm run install:apps     # npm ci en cada aplicación
+npm run setup            # crea .env de la raíz, backend y frontend; no sobrescribe
+```
+
+1. Para Analytics, Events, Assistant y Notifications, copiar `apps/<servicio>/.env.example` a `apps/<servicio>/.env`. Los tokens internos (`*_INTERNAL_TOKEN`, `EVENTS_SERVICE_TOKEN`) deben coincidir con los de `apps/backend/.env`.
+2. Crear el entorno de Analytics:
+
+   ```powershell
+   cd apps\analytics
+   py -3.12 -m venv .venv
+   .venv\Scripts\pip install --require-hashes -r requirements.lock
+   ```
+
+3. Inicializar una base MySQL **vacía** con `apps/backend/DATABASE_SCHEMA_COMPLETE.sql` y configurar `DB_*` en `apps/backend/.env`.
+
+Cada servicio lee **su propio** `apps/<servicio>/.env`. Los `.env` de la raíz (`.env`, `.env.integracion`) solo los usa Docker Compose.
+
+### Cada vez
+
+Encender MySQL y MongoDB. Después, una consola por servicio desde la raíz del proyecto, en este orden:
+
+| # | Servicio | Comandos |
+|---|---|---|
+| 1 | Events | `cd apps\events`<br>`$env:SPRING_CONFIG_IMPORT='optional:file:.env[.properties]'`<br>`mvn spring-boot:run` |
+| 2 | Analytics | `cd apps\analytics`<br>`.venv\Scripts\python -m uvicorn greenalert_analytics.main:create_app --factory --port 8000 --env-file .env` |
+| 3 | Notifications | `cd apps\notifications`<br>`node --env-file=.env src/server.js` |
+| 4 | Assistant | `cd apps\assistant`<br>`node --env-file=.env src/server.js` |
+| 5 | Core | `cd apps\backend`<br>`npm run dev` |
+| 6 | Web | `cd apps\frontend`<br>`npm run dev` |
+
+Abrir <http://localhost:5173>. La salud del core está en <http://localhost:3000/api/health> (200 con MySQL disponible, 503 sin base).
+
+- `npm run dev:local` abre esas seis consolas automáticamente (Windows) y omite las que ya están corriendo.
+- Assistant y Notifications son opcionales: si `ASSISTANT_URL` o `NOTIFICATIONS_URL` están vacías en `apps/backend/.env`, el core usa su implementación interna (Strangler Fig).
+- Sin Cloudinary, poner `EVIDENCE_STORAGE=local` en `apps/backend/.env`: las fotos de los reportes se guardan en `apps/backend/uploads/evidencias`.
+- Sin Events, los hechos esperan en la outbox de MySQL y se entregan cuando el servicio vuelve.
+
+## Datos de demostración
+
+`apps/backend/scripts/datos-demo.mjs` crea 8 cuentas (3 ciudadanos, moderador, admin y 3 entidades) y 26 reportes en 5 municipios, con todos los estados. Los reportes pasan por el caso de uso real: validación, asignación a entidades, alertas, eventos e indicadores. Solo inserta; se niega si la base ya tiene reportes o cuentas demo. Las cuentas usan el dominio reservado `@demo.greenalert.test` y no envían correos.
+
+Sin Docker, con el core configurado y Events encendido:
+
+```powershell
+cd apps\backend
+$env:DEMO_PASSWORD = '<contraseña de 15 caracteres o más>'
+node scripts/datos-demo.mjs
+```
+
+La última línea de la salida es un JSON con las cuentas creadas. Con Docker: `npm run infra:final:demo`, que guarda las credenciales en `.local/demo/` (fuera de Git).
+
+## Ejecutar con Docker
+
+```powershell
 npm run install:apps
-npm run setup
-npm run infra:db
-npm run dev
+npm run setup:integracion    # genera .env.integracion con secretos aleatorios
+npm run infra:final:config   # valida Compose sin imprimir variables
+npm run infra:final:up       # MySQL, MongoDB, cinco servicios y la web
+npm run infra:final:demo     # opcional: datos de demostración
 ```
 
-`setup` genera `.env`, `apps/backend/.env` y `apps/frontend/.env` con secretos locales aleatorios y **no sobrescribe archivos existentes**. No imprime sus valores. La base local se publica en `127.0.0.1:3307`; la API usa 3000 y Vite 5173. El primer inicio de MySQL puede tardar; comprobar `docker compose ps` antes de abrir la aplicación.
+Abrir <https://localhost:8443> (certificado autofirmado). `npm run infra:final:down` detiene todo y conserva los volúmenes. El rol admin exige TOTP. Manual completo, migraciones y MFA: [integración final](docs/integracion-final.md).
 
-Abrir [GreenAlert local](http://localhost:5173) y comprobar [salud de la API](http://localhost:3000/api/health). Un 200 acredita conexión con MySQL; 503 indica base no disponible. El servidor puede arrancar aunque falle la conexión: no confundir el mensaje de escucha con disponibilidad de datos.
+## Calidad
 
-El cliente conserva `baseURL: '/api'`. Vite conserva ese prefijo al reenviar a `localhost:3000`; por eso el ejemplo usa **`API_PREFIX=/api`**. Sin esa variable el backend conserva su comportamiento original de montar rutas sin prefijo. No introducir un segundo `/api` ni eliminarlo únicamente en uno de los extremos.
+### Análisis estático de seguridad
 
-También pueden ejecutarse en terminales separadas:
-
-```sh
-npm run dev:backend
-npm run dev:frontend
-```
-
-En PowerShell, usar `npm.cmd` en lugar de `npm` si la política de ejecución bloquea `npm.ps1`. Ctrl+C detiene los procesos iniciados por el comando compartido.
-
-### Con una base existente
-
-Para ver los cinco microservicios y la web en consolas separadas, sin Docker (Windows): `npm run dev:local`. Requiere MySQL en 3306 y MongoDB en 27017, el `.env` de cada aplicación y `apps/analytics/.venv`. No abre un servicio cuyo puerto ya esté ocupado.
-
-No ejecutar `infra:db` si se va a usar un MySQL propio. Configurar `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` y SSL en `apps/backend/.env`, después ejecutar `npm run dev`. No se importaron ni modificaron datos existentes durante esta consolidación.
-
-El esquema completo es para inicializar un volumen vacío. No es un migrador idempotente: contiene semillas, actualizaciones y procedimientos. Se conservan las 18 migraciones históricas y se añade `019`, que incorpora los códigos actuales del catálogo sin renombrar ni eliminar los anteriores. Se añade además `020` para sesiones revocables (sid/auth_version), sin borrar hashes ni usuarios. Se ejecutaron las 20 sobre una base sintética; revisar qué versiones ya están aplicadas antes de usar una base existente. No ejecutar la cadena histórica sobre el esquema completo. [Validación real de MySQL](docs/validacion-mysql.md).
-
-### Servicios opcionales
-
-El transporte local `EMAIL_TRANSPORT=json` evita envíos reales, aunque el validador exige los cinco campos `EMAIL_*` preparados por `setup`. Para correo real configurar SMTP propio. Cloudinary requiere credenciales al subir o eliminar evidencias/avatar; Google/Facebook requieren aplicaciones y callbacks propios; HF, Groq y Gemini requieren tokens para inferencia remota. Sin ellos se conservan los fallbacks existentes, donde los hay.
-
-Push está parcialmente implementado: el backend intenta cargar `firebase-admin` pero no lo declara como dependencia. La lectura EXIF también intenta cargar `exifr`, ausente; el sistema usa sus fallbacks. No se añadieron estas bibliotecas en esta fase. La configuración pública Firebase del service worker original se conserva; configurar un proyecto propio antes de habilitar push. [Inventario de variables](docs/variables-entorno.md).
-
-## Análisis estático de seguridad
-
-Cada servicio tiene un analizador que detecta funciones y patrones vulnerables; la CI falla ante cualquier hallazgo.
+Cada servicio tiene un analizador que detecta patrones vulnerables; la CI ([ci.yml](.github/workflows/ci.yml)) falla ante cualquier hallazgo.
 
 | Servicio | Herramienta | Comando |
 |---|---|---|
-| Core, Assistant, Notifications y scripts (Node) | ESLint + `eslint-plugin-security` ([eslint.config.js](eslint.config.js)) | `npm run lint:node` |
-| Web (React) | ESLint + `eslint-plugin-security` + reglas XSS de React | `npm run lint:frontend` |
-| Analytics (Python) | Ruff con reglas Bandit `S` ([ruff.toml](apps/analytics/ruff.toml)) | `npm run lint:python` (requiere `pip install -r apps/analytics/requirements-dev.txt`) |
-| Events (Java) | SpotBugs + FindSecBugs ([exclusiones justificadas](apps/events/spotbugs-exclude.xml)) | `npm run lint:java` |
+| Core, Assistant, Notifications y scripts | ESLint + `eslint-plugin-security` ([eslint.config.js](eslint.config.js)) | `npm run lint:node` |
+| Web | ESLint + `eslint-plugin-security` + reglas XSS de React | `npm run lint:frontend` |
+| Analytics | Ruff con reglas Bandit `S` ([ruff.toml](apps/analytics/ruff.toml)) | `npm run lint:python` (requiere `pip install -r apps/analytics/requirements-dev.txt`) |
+| Events | SpotBugs + FindSecBugs ([exclusiones justificadas](apps/events/spotbugs-exclude.xml)) | `npm run lint:java` |
 
-`npm run lint` ejecuta los dos de JavaScript; `npm run lint:all`, los cuatro. Las excepciones están acotadas y justificadas junto al código (`eslint-disable-next-line ... -- motivo`). `security/detect-object-injection` está desactivada por su alto índice de falsos positivos.
+`npm run lint` ejecuta los dos de JavaScript; `npm run lint:all`, los cuatro. Las excepciones se justifican en la misma línea (`eslint-disable-next-line ... -- motivo`).
 
-## Compilar y verificar
+### Pruebas
 
-```sh
-npm run build
-npm run lint
-npm test
-npm run test:smoke
-npm run test:seguridad
-npm run infra:config
+| Comando | Qué comprueba |
+|---|---|
+| `npm run build` | Sintaxis del core y bundle de la web |
+| `npm test` | Unitarias del core (`node:test`), web (Vitest), Assistant y Notifications |
+| `npm run test:smoke` | HTTP y proxy reales, sin persistencia |
+| `npm run test:mysql:docker` | Suite de integración contra un MySQL 8.4 temporal |
+| `npm run test:reportes:lectura` / `test:reportes:creacion` | 33 y 38 contratos capturados antes de los refactors hexagonales |
+| `npm run test:stack` | Stack Compose completo y aislado |
+
+Los runners de MySQL crean su propia instancia y base; nunca tocan la base configurada en tu `.env`. Resultados y límites: [verificación final](docs/verificacion-final.md) y [validación de MySQL](docs/validacion-mysql.md).
+
+## Precauciones
+
+- `DATABASE_SCHEMA_COMPLETE.sql` solo inicializa una base **nueva**: contiene semillas y procedimientos, no es idempotente. Las migraciones de `apps/backend/migrations` no se ejecutan solas; revisar cuáles están aplicadas antes de usarlas sobre una base existente.
+- El cliente web usa `baseURL: '/api'` y el core se configura con `API_PREFIX=/api`. Sin esa variable el core monta las rutas sin prefijo. No quitar el prefijo en un solo extremo.
+- No versionar `.env`, credenciales, `uploads/` ni volcados de datos.
+
+## Estructura del repositorio
+
+```text
+├── apps/
+│   ├── backend/        # Core: API, módulos hexagonales, migraciones y pruebas
+│   ├── frontend/       # Web React
+│   ├── analytics/      # FastAPI: cálculo de riesgo
+│   ├── events/         # Spring: historial de eventos e indicadores
+│   ├── assistant/      # Chatbot (extraído con Strangler Fig)
+│   ├── notifications/  # Correo y push (extraído con Strangler Fig)
+│   └── mobile/         # React Native y compilación Android local
+├── docs/               # Documentación (índice en docs/README.md)
+├── scripts/            # Ejecución, configuración, validadores e inventarios
+├── infra/              # Guía de infraestructura
+├── compose.datos.yml   # MySQL y MongoDB
+├── compose.apps.yml    # Cinco servicios y web con Nginx
+└── docker-compose.yml  # Stack anterior (MySQL, core y web), conservado
 ```
 
-El backend no necesita compilación: `build:backend` comprueba la sintaxis de sus archivos JS. El frontend genera `apps/frontend/dist`. `npm start` inicia la API desde su directorio, conservando la resolución de `.env` y `uploads`. La prueba smoke utiliza HTTP real con puertos efímeros, comprueba SPA/proxy/validación/autenticación y espera 503 al usar una base deliberadamente inaccesible; **no es una prueba de persistencia**.
+Cada aplicación tiene su instalación y su lockfile; no hay workspaces compartidos, para conservar las resoluciones de dependencias de cada una.
 
-Las suites legacy, SMTP e integración remota se conservan y no se ejecutan automáticamente: pueden requerir credenciales, modificar datos o enviar correos. Las nuevas comprobaciones aisladas se ejecutan con `npm run test:mysql` (binarios nativos), `npm run test:mysql:docker` y `npm run test:stack` (stack Docker completo). [Resultados y límites](docs/validacion-mysql.md).
+## Historial
 
-## Ejecutar todo con Docker
-
-Con el motor disponible:
-
-```sh
-npm run setup
-npm run infra:config
-npm run infra:up
-docker compose ps
-npm run infra:down
-```
-
-Abrir [GreenAlert en Docker](http://localhost:8080). Nginx sirve la SPA y reenvía `/api/`, `/uploads/` y `/socket.io/` al servicio `backend-prod`. El healthcheck de API comprueba el estado HTTP y MySQL. `infra:down` conserva los volúmenes; no se incluye ningún comando de borrado de datos.
-
-Las variables Vite se incorporan al construir la imagen. Para Google/Firebase en Docker, completar los campos públicos `VITE_*` de `.env` en la raíz; Compose los pasa como argumentos de construcción. Para desarrollo con Vite, completar `apps/frontend/.env`. Esos archivos están excluidos de las imágenes. Nunca enviar secretos del backend como `VITE_*`. El entorno local predeterminado permite usar la plataforma sin configurar push.
-
-**Verificado con datos sintéticos:** 51 comprobaciones en MySQL 8.0.46, 51 en MySQL 8.4.11, 7 del stack Docker MySQL/Express/React-Nginx y 259 pruebas unitarias/frontend. Se comprobaron persistencia, autenticación, reportes, usuarios, evidencia local, instituciones y zonas. Cloudinary, SMTP, OAuth, push e inferencia remotos permanecen sin verificar. [Informe completo](docs/validacion-mysql.md).
-
-## Auditoría y siguiente fase
-
-- **[Evaluación arquitectónica: ATAM, SAAM, árbol de utilidad, riesgos, deuda técnica y refactoring](docs/evaluacion-arquitectonica.md).**
-- [Estado actual y hallazgos](docs/estado-actual.md).
-- [Funcionalidades y pantallas preservadas](docs/funcionalidades.md).
-- [78 endpoints y acceso declarado](docs/endpoints.md).
-- [Dependencias y versiones resueltas](docs/dependencias.md).
-- [Arquitectura objetivo y puertos](docs/arquitectura-objetivo.md).
-- [Decisiones técnicas y persistencia políglota](docs/decisiones.md).
-- [Plan incremental de migración](docs/plan-migracion.md).
-- [Procedencia e historial Git](docs/procedencia.md).
-- [Informe de comandos y verificación](docs/verificacion.md).
-- [Validación posterior de MySQL y stack completo](docs/validacion-mysql.md).
-- [Piloto hexagonal de zonas: estructura, puertos, archivos y pruebas](docs/piloto-hexagonal-zonas-riesgo.md).
-
-Zonas, lecturas y [creación hexagonal de reportes](docs/hexagonal-reportes-creacion.md) están verificadas: **347 pruebas**, **33 contratos de lectura**, **38 contratos de creación HTTP/MySQL equivalentes al código anterior**, **57 comprobaciones MySQL Docker** y **8 del stack completo**. Con Docker iniciado, ejecutar `npm run test:reportes:lectura` y `npm run test:reportes:creacion` para comparar con las capturas previas. Se conservan contratos, geografía, caché y compensaciones best effort; no hay atomicidad global con Cloudinary. La entrega se detiene en creación; las otras escrituras y módulos requieren revisar resultados y una nueva tarea.
-
-## Seguridad crítica en feat/security
-
-[Contrato para integrar clientes](docs/contrato-autenticacion-seguridad.md) e [informe de cambios y worktrees](docs/seguridad-critica.md). Nueva contraseña: 15 caracteres y lista local; hashes históricos compatibles. JWT con sid/ver, revocación por sesión y consulta del estado actual de usuario. Requiere migración aditiva 020 antes de desplegar sobre un clon de una base anterior y reautenticación de sesiones legacy. No se aplicó a datos existentes.
-
-Verificado en esta rama: **367 pruebas**, **22 comprobaciones SQL de seguridad**, **58 de regresión MySQL**, **33 equivalencias de lectura**, **37 equivalencias de creación y un rechazo anticipado de seguridad**, **8 del stack**, build/lint/smoke. No se implementan MFA, otro OIDC, nuevos servicios/motores o móvil. Sin merge ni push.
+Este repositorio parte de un primer commit con el estado consolidado del proyecto. El historial completo (aprox. 385 commits de backend, frontend e integración) está en el repositorio anterior del equipo, `Akczul/Green-Alert-3.0`. La [procedencia](docs/procedencia.md) documenta cómo se unieron los repositorios originales.

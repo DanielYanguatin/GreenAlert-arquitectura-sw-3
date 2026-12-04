@@ -1,6 +1,6 @@
 # Diccionario de los cinco motores
 
-> **Documento histórico.** Describe la versión con cinco motores. La versión actual usa solo MySQL y MongoDB; ver [integracion-final.md](integracion-final.md).
+> **Documento histórico.** Describe la versión con cinco motores. La versión actual usa solo MySQL y MongoDB; ver [integracion-final.md](../integracion-final.md).
 
 DDL y modelos de la versión integrada. Los bloques SQL describen tablas, no instrucciones para ejecutar el bootstrap sobre una base existente.
 
