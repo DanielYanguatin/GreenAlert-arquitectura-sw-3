@@ -1,5 +1,5 @@
 // Datos ficticios para la demostración. Se ejecuta con `npm run infra:final:demo` (dentro de backend-prod).
-// - Solo inserta: se niega si la base ya tiene usuarios o reportes. No borra ni modifica datos ajenos.
+// - Solo inserta: se niega si la base ya tiene reportes o cuentas demo. No borra ni modifica datos ajenos.
 // - Los reportes pasan por el caso de uso real (validación, asignación a entidades, alertas y outbox).
 // - No envía correos: las cuentas se crean ya verificadas y usan el dominio reservado .test.
 // La última línea de stdout es un JSON con las cuentas; scripts/infra-final.mjs lo guarda en .local/demo.
@@ -76,9 +76,11 @@ const ATENCION = { en_proceso: 'en_atencion', resuelto: 'atendido' };
 
 const lock = await pool.getConnection();
 try {
-  const [[previo]] = await lock.query('SELECT (SELECT COUNT(*) FROM usuarios) AS usuarios, (SELECT COUNT(*) FROM reportes) AS reportes');
-  if (Number(previo.usuarios) || Number(previo.reportes)) {
-    throw new Error(`La base ya contiene ${previo.usuarios} usuarios y ${previo.reportes} reportes; los datos de demo solo se cargan en una base vacía.`);
+  // Admite cuentas previas (p. ej. el superadministrador local), pero no reportes ni cuentas demo ya cargadas.
+  const [[previo]] = await lock.query(
+    "SELECT (SELECT COUNT(*) FROM usuarios WHERE email LIKE '%@demo.greenalert.test') AS demo, (SELECT COUNT(*) FROM reportes) AS reportes");
+  if (Number(previo.demo) || Number(previo.reportes)) {
+    throw new Error(`La base ya contiene ${previo.demo} cuentas demo y ${previo.reportes} reportes; los datos de demo solo se cargan una vez sobre una base sin reportes.`);
   }
   // Mismo bloqueo que el worker de la outbox: nada se publica hasta repartir las fechas de los hechos.
   const [[adquirido]] = await lock.query("SELECT GET_LOCK(CONCAT(DATABASE(), ':outbox'), 30) AS ok");
