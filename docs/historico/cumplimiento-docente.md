@@ -1,6 +1,6 @@
 # Cumplimiento del instructivo del proyecto final (rama feat/cumplimiento-docente)
 
-> **Documento histórico.** Describe la versión con cinco motores. La versión actual usa solo MySQL y MongoDB; ver [integracion-final.md](integracion-final.md).
+> **Documento histórico.** Describe la versión con cinco motores. La versión actual usa solo MySQL y MongoDB; ver [integracion-final.md](../integracion-final.md).
 
 Matriz de los requisitos del instructivo de Programación Avanzada – Bases de Datos No Relacionales frente al código de esta rama. «Cumple» significa que hay código **y** prueba o evidencia reproducible; lo que depende de terceros o de un dispositivo físico se marca aparte. Base: `feat/integracion-final` (b21e47e).
 

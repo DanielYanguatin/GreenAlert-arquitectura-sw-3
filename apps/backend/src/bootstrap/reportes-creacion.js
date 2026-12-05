@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import pool from '../config/database.js';
 import { ReporteModel } from '../models/reporte.model.js';
 import { CategoriaRiesgoModel } from '../models/categoria-riesgo.model.js';
@@ -12,10 +14,18 @@ import { validateUploadedFilesContent } from '../../middlewares/upload.middlewar
 import { createCrearReporte } from '../modules/reportes-creacion/application/crear-reporte.js';
 import { createMysqlReporteWriter } from '../modules/reportes-creacion/adapters/outbound/mysql-reporte-writer.js';
 import { createEvidenceStorage } from '../modules/reportes-creacion/adapters/outbound/cloudinary-evidence-storage.js';
+import { createLocalEvidenceStorage } from '../modules/reportes-creacion/adapters/outbound/local-evidence-storage.js';
+import { getUploadDir } from '../config/upload.config.js';
 import { createPostReporte } from '../modules/reportes-creacion/adapters/inbound/express-controller.js';
 
 // Compartido con la gestión heredada de evidencias para mantener un solo payload.
-export const evidenceStorage = createEvidenceStorage({ uploadFileBuffer, deleteFileByPublicId, validateUploadedFilesContent });
+// EVIDENCE_STORAGE=local guarda en UPLOAD_DIR (desarrollo/demostración sin Cloudinary); por defecto, Cloudinary.
+// Bajo node --test se ignora: las pruebas de contrato usan el doble de Cloudinary aunque el .env local diga local.
+const usarDiscoLocal = process.env.EVIDENCE_STORAGE === 'local'
+  && process.env.NODE_ENV !== 'test' && typeof process.env.NODE_TEST_CONTEXT !== 'string';
+export const evidenceStorage = usarDiscoLocal
+  ? createLocalEvidenceStorage({ uploadDir: getUploadDir(), randomUUID, fs, path, validateUploadedFilesContent })
+  : createEvidenceStorage({ uploadFileBuffer, deleteFileByPublicId, validateUploadedFilesContent });
 const writer = createMysqlReporteWriter({ pool, randomUUID });
 export const crearReporte = createCrearReporte({
   reportes: {
